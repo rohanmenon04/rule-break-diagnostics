@@ -1,0 +1,6 @@
+{
+  "name": "gate_qwen3.5_9b",
+  "model_id": "Qwen/Qwen3.5-9B",
+  "n_seeds": 12,
+  "dtype": "float16"
+}

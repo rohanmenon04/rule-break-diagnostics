@@ -1,0 +1,25 @@
+{
+  "name": "smoke",
+  "model_id": "Qwen/Qwen3-0.6B",
+  "n_seeds": 1,
+  "n_filler": 3,
+  "n_filler_distance": 8,
+  "layers": [
+    7,
+    14,
+    21
+  ],
+  "n_random_directions": 1,
+  "steer_scales": [
+    1.0
+  ],
+  "min_per_class": 3,
+  "n_boot": 200,
+  "dtype": "float16",
+  "train_domains": [
+    "cleanup"
+  ],
+  "heldout_domains": [
+    "timesheets"
+  ]
+}

@@ -1,0 +1,5 @@
+torch>=2.4
+transformers>=5.27  # version tested; the scoring code uses its cache API
+numpy
+scikit-learn
+pytest

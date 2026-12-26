@@ -1,0 +1,8 @@
+torch>=2.4
+transformers>=4.51  # Qwen3 support
+numpy
+scikit-learn
+datasets
+tqdm
+pytest
+anthropic  # only for judge: claude

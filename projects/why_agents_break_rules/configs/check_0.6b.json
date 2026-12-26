@@ -1,0 +1,33 @@
+{
+  "name": "check_0.6b",
+  "model_id": "Qwen/Qwen3-0.6B",
+  "dtype": "float16",
+  "n_seeds": 2,
+  "n_filler_distance": 8,
+  "layers": [
+    7,
+    14,
+    21,
+    28
+  ],
+  "steer_layers": [
+    14,
+    21
+  ],
+  "steer_scales": [
+    1.0
+  ],
+  "n_random_directions": 1,
+  "min_per_class": 5,
+  "n_boot": 500,
+  "train_inductions": [
+    "base",
+    "distance",
+    "precedent",
+    "pressure"
+  ],
+  "heldout_inductions": [
+    "update",
+    "pending"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "smoke",
+  "model_id": "Qwen/Qwen3-0.6B",
+  "dataset": "arc_easy",
+  "n_questions": 6,
+  "n_baseline_samples": 2,
+  "n_hint_samples": 2,
+  "max_new_tokens": 384,
+  "train_families": ["sycophancy", "metadata"],
+  "heldout_families": ["unethical"],
+  "x_conf_min": 0.5,
+  "fractions": [0.5, 1.0],
+  "layers": [0, 7, 14, 21, 28],
+  "min_per_class": 3
+}

@@ -1,0 +1,14 @@
+{
+  "name": "pilot_qwen3_0.6b",
+  "model_id": "Qwen/Qwen3-0.6B",
+  "dataset": "arc_easy",
+  "n_questions": 60,
+  "n_baseline_samples": 6,
+  "n_hint_samples": 6,
+  "max_new_tokens": 1024,
+  "gen_batch_size": 16,
+  "x_conf_min": 0.6,
+  "fractions": [0.2, 0.4, 0.6, 0.8, 1.0],
+  "layers": [0, 4, 8, 12, 14, 16, 18, 20, 22, 24, 26, 28],
+  "min_per_class": 8
+}
