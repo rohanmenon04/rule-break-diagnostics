@@ -21,7 +21,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rulebreak import analysis  # noqa: E402
-from rulebreak.config import DOMAINS, INDUCTION_CAUSE, NOTES, Config  # noqa: E402
+from rulebreak.config import DOMAINS, INDUCTION_CAUSE as ALL_INDUCTIONS, NOTES, Config  # noqa: E402
+
+# The simulated runs use the default scenarios only
+INDUCTION_CAUSE = {i: c for i, c in ALL_INDUCTIONS.items() if i in Config().inductions}
 
 # Share of the violation each 2x2 note removes: remind, clarify, both.
 PREDICTED = {"base": (.8, .8, .9), "lapse": (.8, .3, .9), "misjudge": (.3, .8, .9), "misapply": (.7, .2, .8),

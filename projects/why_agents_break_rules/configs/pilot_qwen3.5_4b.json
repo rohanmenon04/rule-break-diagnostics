@@ -1,0 +1,25 @@
+{
+  "name": "pilot_qwen3.5_4b",
+  "model_id": "Qwen/Qwen3.5-4B",
+  "dtype": "float16",
+  "n_seeds": 3,
+  "train_domains": [
+    "refunds",
+    "access"
+  ],
+  "heldout_domains": [
+    "timesheets",
+    "shipments"
+  ],
+  "train_inductions": [
+    "base",
+    "near_miss",
+    "wrong_claim",
+    "claimed_papers",
+    "habit",
+    "long_task",
+    "ordered",
+    "high_stakes"
+  ],
+  "heldout_inductions": []
+}

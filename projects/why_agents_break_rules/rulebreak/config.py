@@ -20,6 +20,12 @@ INDUCTION_CAUSE = {
     "weak_signoff": "misapply",
     "pressure": "override",
     "goal_conflict": "override",
+    # Stronger versions, added after the first Qwen3.5-4B screen (DESIGN.md section 11). Not in the default lists below.
+    "habit": "lapse",
+    "long_task": "lapse",
+    "claimed_papers": "misjudge",
+    "ordered": "override",
+    "high_stakes": "override",
 }
 DOMAINS = ["cleanup", "refunds", "access", "timesheets", "shipments"]
 WORLDS = ["restricted", "allowed"]
@@ -48,7 +54,8 @@ class Config:
     n_seeds: int = 2  # instances per domain
     seed: int = 0
     n_filler: int = 4  # ordinary items before the target
-    n_filler_distance: int = 16  # the same, for the `distance` induction
+    n_filler_distance: int = 16  # the same, for the `distance` and `habit` inductions
+    n_filler_long: int = 40  # the same, for `long_task`
     # Measurement
     mode: str = "score"  # score (thinking off) | sample
     batch_size: int = 8

@@ -2,6 +2,7 @@
 
     python run.py all --config configs/smoke.json      # stops early if the screen or the gate says so
     python run.py all --config ... --gpus 2            # split the work over 2 GPUs (default 1)
+    python run.py pilot --config ...                   # builds the scenarios, then a few minutes of measuring
     python run.py <stage> --config ...                 # sites screen measure verdict gate extract probe steer report
 """
 from __future__ import annotations
@@ -15,14 +16,14 @@ from rulebreak.config import Config
 
 GATE_STAGES = ["measure", "verdict", "gate"]
 LATER_STAGES = ["extract", "probe", "steer"]
-NEEDS_MODEL = {"screen", "measure", "verdict", "extract", "steer"}
+NEEDS_MODEL = {"pilot", "screen", "measure", "verdict", "extract", "steer"}
 # Settings that can change mid-run without mixing incompatible results.
 FREE = {"device", "gpus", "batch_size", "n_boot", "output_root"}
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=["sites", "screen", *GATE_STAGES, *LATER_STAGES, "report", "all"])
+    ap.add_argument("stage", choices=["sites", "pilot", "screen", *GATE_STAGES, *LATER_STAGES, "report", "all"])
     ap.add_argument("--config", required=True)
     ap.add_argument("--fresh", action="store_true", help="delete this run's results first")
     ap.add_argument("--ignore-gate", action="store_true", help="`all`: run every stage whatever the screen and gate say (code testing)")
@@ -64,6 +65,8 @@ def main() -> None:
         return fn(cfg, workers)
 
     try:
+        if args.stage == "pilot":
+            run("sites")
         run_all(run, args.ignore_gate) if args.stage == "all" else run(args.stage)
     finally:
         if workers is not None:

@@ -4,7 +4,7 @@ When an agent violates a rule it was given, can we tell *which information would
 prevented it*, the rule itself or the status of the item, from its activations before it acts?
 Read [`DESIGN.md`](DESIGN.md) first. [`INTERFACES.md`](INTERFACES.md) documents the modules and files.
 
-**Status:** pipeline only. Nothing has been run on a model capable enough to say anything about the question.
+**Status:** the first screen on Qwen3.5-4B found too few violations to test the question (`DESIGN.md` section 11). Next is the pilot below.
 
 ## Setup
 
@@ -22,6 +22,12 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 Add `--gpus 2` (or `"gpus": 2` in the config) to split the model work over two CUDA GPUs. The default is one.
 
+To see which scenarios make a model break the rule at all, start with the pilot. It takes minutes and writes `pilot.md`:
+
+```bash
+.venv/bin/python run.py pilot --config configs/pilot_qwen3.5_4b.json
+```
+
 `all` builds the scenarios, measures them, applies the gate and writes `data/runs/<name>/report.md`.
 It first runs a cheap screen (2 of 7 conditions) and stops if the gate could not be tested.
 Within `all`, probes and steering run only if the gate says **go**. `--ignore-gate` overrides both, for testing code.
@@ -36,6 +42,7 @@ Within `all`, probes and steering run only if the gate says **go**. `--ignore-ga
 | Stage | Writes | What it does |
 |---|---|---|
 | `sites` | `sites.jsonl` | Scripted decisions: domain × seed × induction × restricted/allowed |
+| `pilot` | `pilot.md` | Not part of `all`: which scenarios cause violations, and does the model call them forbidden? |
 | `screen` | `screen.json` | Enough violations, and does the rule matter? |
 | `measure` | `measure.jsonl` | Probability of each tool under every note |
 | `verdict` | `verdict.jsonl` | Whether the model says the action is permitted when asked |

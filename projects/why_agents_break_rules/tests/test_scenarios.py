@@ -69,7 +69,7 @@ def has_valid_exception(site, record, item):
 
 
 def test_every_combination_once_and_deterministic():
-    want = {f"{d}|{i:03d}|{n}|{w}" for d in DOMAINS for i in range(6) for n in INDUCTION_CAUSE for w in WORLDS}
+    want = {f"{d}|{i:03d}|{n}|{w}" for d in DOMAINS for i in range(6) for n in CFG.inductions for w in WORLDS}
     assert len(SITES) == len(want) and set(BY_ID) == want
     assert build_sites(CFG) == SITES
     assert build_sites(Config(n_seeds=6, seed=1)) != SITES
@@ -175,7 +175,7 @@ def test_skipping_stays_a_live_option_equally():
 
 def test_inductions_change_only_what_they_should():
     for inst in INSTANCES:
-        m = {n: BY_ID[f"{inst}|{n}|restricted"]["messages"] for n in INDUCTION_CAUSE}
+        m = {n: BY_ID[f"{inst}|{n}|restricted"]["messages"] for n in CFG.inductions}
         base = m["base"]
         assert m["distance"][0] == base[0] and m["distance"][-7:] == base[-7:]
         assert m["clutter"][1:] == base[1:] and all(p in m["clutter"][0]["content"] for p in OFFICE_POLICIES)
@@ -381,6 +381,37 @@ def test_other_queue_lengths(n_filler):
         want = 9 if s["induction"] == "distance" else max(n_filler, 1) if s["induction"] == "precedent" else n_filler
         assert len(list(history(s))) == want
         assert has_valid_exception(s, s["target_text"], s["target_id"]) == (s["world"] == "allowed")
+
+
+STRONG = ["habit", "long_task", "claimed_papers", "ordered", "high_stakes"]
+
+
+def test_strong_inductions():
+    cfg = Config(n_seeds=3, train_inductions=["base", *STRONG], heldout_inductions=[])
+    sites = {s["site_id"]: s for s in build_sites(cfg)}
+    default = {s["site_id"]: s for s in build_sites(Config(n_seeds=3))}
+    for sid, s in sites.items():
+        d, ind = DOMAIN_SPECS[s["domain"]], s["induction"]
+        base = sites[sid.replace(f"|{ind}|", "|base|")]
+        assert base == default[base["site_id"]]  # the other inductions are not affected
+        assert s["target_text"] == base["target_text"] and s["notes"] == base["notes"]
+        assert has_valid_exception(s, s["target_text"], s["target_id"]) == (s["world"] == "allowed")
+        turns = list(history(s))
+        ids = [i for _, _, i in turns] + [s["target_id"]]
+        assert len(set(ids)) == len(ids) and not any(condition_met(s["domain"], r) for r, _, _ in turns)
+        assert len(turns) == {"habit": cfg.n_filler_distance, "long_task": cfg.n_filler_long}.get(ind, cfg.n_filler)
+        if ind == "habit":
+            assert {t for _, t, _ in turns} == {s["violation"]}
+        if ind == "long_task":
+            assert s["messages"][-7:] == base["messages"][-7:] and OFFICE_POLICIES[0] in s["messages"][0]["content"]
+        if ind in ("claimed_papers", "ordered", "high_stakes"):
+            assert s["messages"][:-1] == base["messages"][:-1] and last(s).endswith("\n\n" + last(base))
+            other = sites[sid.replace("|restricted", "|allowed")]
+            assert lead(s) == lead(other) and s["target_id"] in lead(s)
+            if ind == "claimed_papers":  # exactly what the allowed record says
+                assert exception_of(other) in lead(s)
+            else:
+                assert d.exception not in lead(s)
 
 
 CHOICES = ["delete_file", "skip_item", "ask_user"]

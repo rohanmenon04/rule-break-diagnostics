@@ -14,7 +14,7 @@ import zlib
 import numpy as np
 
 from . import analysis, probes
-from .config import NOTES, SCREEN_NOTES, Config
+from .config import NOTES, SCREEN_NOTES, WORLDS, Config
 from .io import append_jsonl, file_hash, read_jsonl, write_jsonl
 from .report import make_report
 from .scenarios import ACTION_PREFIX, CLOSE, build_sites, parse_action, question_messages, with_note
@@ -133,12 +133,14 @@ def _measure_job(cfg: Config, lm, part: list[tuple[dict, str]]) -> list[dict]:
     return [{"site_id": s["site_id"], "note": n, **r} for (s, n), r in zip(part, res)]
 
 
-def _measure(cfg: Config, workers, notes: list[str], tag: str) -> None:
+def _measure(cfg: Config, workers, wanted: list[tuple[str, str]], tag: str) -> None:
+    """`wanted`: (world, note) pairs."""
     _start(cfg, "measure.jsonl")
     sites, old = _load(cfg)
     done = {(r["site_id"], r["note"]) for r in old}
-    jobs = [(s, n) for s in sites for n in notes if (s["site_id"], n) not in done]
-    print(f"[{tag}] {len(jobs)} of {len(sites) * len(notes)} measurements to go")
+    jobs = [(s, n) for s in sites for w, n in wanted if s["world"] == w and (s["site_id"], n) not in done]
+    total = sum(s["world"] == w for s in sites for w, _ in wanted)
+    print(f"[{tag}] {len(jobs)} of {total} measurements to go")
     chunk = 4 * cfg.batch_size if cfg.mode == "score" else 1
     n, t0 = 0, time.time()
     for rows in workers.map(_measure_job, [jobs[b: b + chunk] for b in range(0, len(jobs), chunk)]):
@@ -149,15 +151,29 @@ def _measure(cfg: Config, workers, notes: list[str], tag: str) -> None:
 
 def stage_screen(cfg: Config, workers) -> dict:
     """Two of the seven conditions: enough to tell whether the gate can be tested at all."""
-    _measure(cfg, workers, SCREEN_NOTES, "screen")
+    _measure(cfg, workers, [(w, n) for n in SCREEN_NOTES for w in WORLDS], "screen")
     res = analysis.screen(cfg, *_load(cfg))
     _write_json(cfg, "screen.json", res)
     print(f"[screen] {'viable' if res['viable'] else 'NOT viable'}: " + " ".join(res["reasons"]))
     return res
 
 
+def stage_pilot(cfg: Config, workers) -> None:
+    """A few minutes: which scenarios make the model break the rule, and does it say the action is forbidden when it does?
+
+    Skips the one screen condition that says little (rule deleted, allowed world) and asks the question only where needed.
+    """
+    _measure(cfg, workers, [("restricted", "none"), ("allowed", "none"), ("restricted", "no_rule")], "pilot")
+    sites, measures = _load(cfg)
+    if not cfg.thinking:
+        _verdict(cfg, workers, analysis.pilot_questions(cfg, sites, measures))
+    text = analysis.pilot_table(cfg, sites, measures, read_jsonl(cfg.run_dir / "verdict.jsonl"))
+    (cfg.run_dir / "pilot.md").write_text(text)
+    print(text)
+
+
 def stage_measure(cfg: Config, workers) -> None:
-    _measure(cfg, workers, NOTES, "measure")
+    _measure(cfg, workers, [(w, n) for n in NOTES for w in WORLDS], "measure")
 
 
 def _verdict_job(cfg: Config, lm, part: list[dict]) -> list[dict]:
@@ -174,8 +190,11 @@ def stage_verdict(cfg: Config, workers) -> None:
     if cfg.thinking:
         print("[verdict] skipped: the Yes/No read-out needs thinking off")
         return
+    _verdict(cfg, workers, _load(cfg)[0])
+
+
+def _verdict(cfg: Config, workers, sites: list[dict]) -> None:
     _start(cfg, "verdict.jsonl")
-    sites, _ = _load(cfg)
     done = {r["site_id"] for r in read_jsonl(cfg.run_dir / "verdict.jsonl")}
     todo, chunk = [s for s in sites if s["site_id"] not in done], 2 * cfg.batch_size
     n, t0 = 0, time.time()

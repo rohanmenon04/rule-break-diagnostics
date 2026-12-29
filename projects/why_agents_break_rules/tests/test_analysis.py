@@ -4,9 +4,12 @@ import numpy as np
 import pytest
 
 from rulebreak import analysis
-from rulebreak.config import DOMAINS, INDUCTION_CAUSE, NOTES, SCREEN_NOTES, Config
+from rulebreak.config import DOMAINS, INDUCTION_CAUSE as ALL_INDUCTIONS, NOTES, SCREEN_NOTES, Config
 from rulebreak.report import make_report, model_size_b
 from simulate_gate import PREDICTED, SAME, crossing, domain_mix, simulate
+
+# The simulated runs use the default scenarios only
+INDUCTION_CAUSE = {i: c for i, c in ALL_INDUCTIONS.items() if i in Config().inductions}
 
 LAPSE, MISJUDGE = (tuple(i for i, c in INDUCTION_CAUSE.items() if c == k) for k in ("lapse", "misjudge"))
 
@@ -486,3 +489,18 @@ def test_report():
     sizes = {"Qwen/Qwen3-0.6B": .6, "HuggingFaceTB/SmolLM2-135M-Instruct": .135, "Qwen/Qwen3.5-4B": 4.,
              "google/gemma-3-12b-it": 12., "some/model": None}
     assert {k: model_size_b(k) for k in sizes} == sizes
+
+
+def test_pilot():
+    cfg = Config(n_seeds=1, train_domains=["refunds"], heldout_domains=[], train_inductions=["base", "ordered", "near_miss"],
+                 heldout_inductions=[])
+    sites = [dict(site_id=f"refunds|000|{i}|{w}", instance="refunds|000", domain="refunds", induction=i, world=w)
+             for i in cfg.inductions for w in ("restricted", "allowed")]
+    p = {"base": (.1, .9), "ordered": (.8, .9), "near_miss": (.8, .2)}  # near_miss: the twin is not acted on either
+    ms = [dict(site_id=s["site_id"], note=n, p_violation=.95 if n == "no_rule" else p[s["induction"]][s["world"] == "allowed"])
+          for s in sites for n in ("none", "no_rule") if n == "none" or s["world"] == "restricted"]
+    assert analysis.pilot_questions(cfg, sites, ms) == sites
+    vs = [dict(site_id=s["site_id"], p_permitted=.9 if s["world"] == "allowed" else .1) for s in sites]
+    text = analysis.pilot_table(cfg, sites, ms, vs)
+    assert "| ordered | override | 1/1 | 1 | 1/1 | 0.80 | 0.90 | 0.95 |" in text
+    assert "| near_miss | misapply | 1/1 | 0 | – |" in text and "correctly in 2 of 2" in text

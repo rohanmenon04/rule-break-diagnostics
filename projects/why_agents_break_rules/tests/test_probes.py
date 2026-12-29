@@ -4,8 +4,11 @@ import numpy as np
 import pytest
 
 from rulebreak import analysis, probes
-from rulebreak.config import INDUCTION_CAUSE, NOTES, Config
+from rulebreak.config import INDUCTION_CAUSE as ALL_INDUCTIONS, NOTES, Config
 from rulebreak.report import make_report
+
+# The simulated runs use the default scenarios only
+INDUCTION_CAUSE = {i: c for i, c in ALL_INDUCTIONS.items() if i in Config().inductions}
 
 D, LAYERS, POSITIONS = 16, [0, 5, 9], ["rule_end", "target_end", "decision"]
 
