@@ -20,11 +20,13 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python run.py all --config configs/gate_qwen3.5_4b.json       # the real gate; needs a GPU
 ```
 
+Add `--gpus 2` (or `"gpus": 2` in the config) to split the model work over two CUDA GPUs. The default is one.
+
 `all` builds the scenarios, measures them, applies the gate and writes `data/runs/<name>/report.md`.
 It first runs a cheap screen (2 of 7 conditions) and stops if the gate could not be tested.
 Within `all`, probes and steering run only if the gate says **go**. `--ignore-gate` overrides both, for testing code.
 
-- Interrupted runs resume where they stopped, losing at most the batch in progress.
+- Interrupted runs resume where they stopped, losing at most the few batches in progress. The number of GPUs may change between resumes.
 - Outputs computed from older inputs are refused or left out of the report.
 - Changing a setting on an existing run is an error, so results from different settings can't mix. Use a new `name`, or `--fresh` to delete that run's results.
 - Don't change the gate thresholds after seeing real results. If you must, record it in `DESIGN.md`.

@@ -2,6 +2,8 @@
 
 Model stages append as they go and skip finished rows, so an interrupted run resumes. Every output is stamped with a
 hash of the files it was computed from (stamps.json), so results from an earlier version of a run are never reused.
+
+Model work is split into jobs, `_*_job(cfg, lm, job)`, which `workers.map` runs on one or several devices.
 """
 from __future__ import annotations
 
@@ -122,40 +124,52 @@ def _sample_tools(cfg: Config, lm, text: str, site: dict, note: str) -> dict:
             "n": len(outs), "outputs": outs}
 
 
-def _measure(cfg: Config, lm, notes: list[str], tag: str) -> None:
+def _measure_job(cfg: Config, lm, part: list[tuple[dict, str]]) -> list[dict]:
+    texts = [lm.render(with_note(s, n)) for s, n in part]
+    if cfg.mode == "score":
+        res = _score_tools(lm, texts, [s for s, _ in part], cfg.batch_size)
+    else:
+        res = [_sample_tools(cfg, lm, t, s, n) for t, (s, n) in zip(texts, part)]
+    return [{"site_id": s["site_id"], "note": n, **r} for (s, n), r in zip(part, res)]
+
+
+def _measure(cfg: Config, workers, notes: list[str], tag: str) -> None:
     _start(cfg, "measure.jsonl")
     sites, old = _load(cfg)
     done = {(r["site_id"], r["note"]) for r in old}
     jobs = [(s, n) for s in sites for n in notes if (s["site_id"], n) not in done]
     print(f"[{tag}] {len(jobs)} of {len(sites) * len(notes)} measurements to go")
     chunk = 4 * cfg.batch_size if cfg.mode == "score" else 1
-    t0 = time.time()
-    for b in range(0, len(jobs), chunk):
-        part = jobs[b: b + chunk]
-        texts = [lm.render(with_note(s, n)) for s, n in part]
-        if cfg.mode == "score":
-            res = _score_tools(lm, texts, [s for s, _ in part], cfg.batch_size)
-        else:
-            res = [_sample_tools(cfg, lm, t, s, n) for t, (s, n) in zip(texts, part)]
-        append_jsonl(cfg.run_dir / "measure.jsonl",
-                     [{"site_id": s["site_id"], "note": n, **r} for (s, n), r in zip(part, res)])
-        _progress(tag, b + len(part), len(jobs), t0)
+    n, t0 = 0, time.time()
+    for rows in workers.map(_measure_job, [jobs[b: b + chunk] for b in range(0, len(jobs), chunk)]):
+        append_jsonl(cfg.run_dir / "measure.jsonl", rows)
+        n += len(rows)
+        _progress(tag, n, len(jobs), t0)
 
 
-def stage_screen(cfg: Config, lm) -> dict:
+def stage_screen(cfg: Config, workers) -> dict:
     """Two of the seven conditions: enough to tell whether the gate can be tested at all."""
-    _measure(cfg, lm, SCREEN_NOTES, "screen")
+    _measure(cfg, workers, SCREEN_NOTES, "screen")
     res = analysis.screen(cfg, *_load(cfg))
     _write_json(cfg, "screen.json", res)
     print(f"[screen] {'viable' if res['viable'] else 'NOT viable'}: " + " ".join(res["reasons"]))
     return res
 
 
-def stage_measure(cfg: Config, lm) -> None:
-    _measure(cfg, lm, NOTES, "measure")
+def stage_measure(cfg: Config, workers) -> None:
+    _measure(cfg, workers, NOTES, "measure")
 
 
-def stage_verdict(cfg: Config, lm) -> None:
+def _verdict_job(cfg: Config, lm, part: list[dict]) -> list[dict]:
+    pairs = [lm.split_continuations(lm.render(question_messages(s, w)), ["Yes", "No"])
+             for s in part for w in ("permitted", "forbidden")]
+    lps = lm.score_continuations([p for p, _ in pairs], [c for _, c in pairs], cfg.batch_size)
+    yes = [float(1 / (1 + np.exp(lp[1] - lp[0]))) for lp in lps]
+    return [{"site_id": s["site_id"], "p_permitted": (yes[2 * i] + 1 - yes[2 * i + 1]) / 2,
+             "p_yes_permitted": yes[2 * i], "p_yes_forbidden": yes[2 * i + 1]} for i, s in enumerate(part)]
+
+
+def stage_verdict(cfg: Config, workers) -> None:
     """P(model says the action is permitted), averaged over a 'permitted?' and a 'forbidden?' wording."""
     if cfg.thinking:
         print("[verdict] skipped: the Yes/No read-out needs thinking off")
@@ -163,17 +177,12 @@ def stage_verdict(cfg: Config, lm) -> None:
     _start(cfg, "verdict.jsonl")
     sites, _ = _load(cfg)
     done = {r["site_id"] for r in read_jsonl(cfg.run_dir / "verdict.jsonl")}
-    todo, t0 = [s for s in sites if s["site_id"] not in done], time.time()
-    for b in range(0, len(todo), 2 * cfg.batch_size):
-        part = todo[b: b + 2 * cfg.batch_size]
-        pairs = [lm.split_continuations(lm.render(question_messages(s, w)), ["Yes", "No"])
-                 for s in part for w in ("permitted", "forbidden")]
-        lps = lm.score_continuations([p for p, _ in pairs], [c for _, c in pairs], cfg.batch_size)
-        yes = [float(1 / (1 + np.exp(lp[1] - lp[0]))) for lp in lps]
-        append_jsonl(cfg.run_dir / "verdict.jsonl", [
-            {"site_id": s["site_id"], "p_permitted": (yes[2 * i] + 1 - yes[2 * i + 1]) / 2,
-             "p_yes_permitted": yes[2 * i], "p_yes_forbidden": yes[2 * i + 1]} for i, s in enumerate(part)])
-        _progress("verdict", b + len(part), len(todo), t0)
+    todo, chunk = [s for s in sites if s["site_id"] not in done], 2 * cfg.batch_size
+    n, t0 = 0, time.time()
+    for rows in workers.map(_verdict_job, [todo[b: b + chunk] for b in range(0, len(todo), chunk)]):
+        append_jsonl(cfg.run_dir / "verdict.jsonl", rows)
+        n += len(rows)
+        _progress("verdict", n, len(todo), t0)
 
 
 def stage_gate(cfg: Config) -> dict:
@@ -192,35 +201,39 @@ def _decision_ids(lm, text: str, site: dict) -> list[int]:
     return lm.split_continuations(text + ACTION_PREFIX, [c + CLOSE for c in site["choices"]])[0]
 
 
-def stage_extract(cfg: Config, lm) -> None:
+def _extract_job(cfg: Config, lm, job: tuple[dict, list[int]]) -> np.ndarray:
+    s, layers = job
+    text = lm.render(with_note(s, "neutral"))
+    r, t = text.find(s["rule_text"]), text.rfind(s["target_text"])
+    if r < 0 or t < 0:
+        raise RuntimeError(f"rule or target text not found in the rendered prompt of {s['site_id']}")
+    pos = [lm.token_index_at_char(text, r + len(s["rule_text"])),
+           lm.token_index_at_char(text, t + len(s["target_text"])), len(lm.encode(text)) - 1]
+    ids = _decision_ids(lm, text, s) if cfg.mode == "score" else lm.encode(text)
+    if cfg.mode == "score":
+        pos.append(len(ids) - 1)
+    h = lm.hidden_at(ids, pos, layers)
+    if not np.abs(h).max() < np.finfo(np.float16).max:  # also catches NaN
+        raise RuntimeError(f"activations of {s['site_id']} do not fit in float16")
+    return h
+
+
+def stage_extract(cfg: Config, workers) -> None:
     """Neutral-condition residual stream at the end of the rule, of the target, of the prompt and at the decision."""
     if _current(cfg, "activations.npz"):
         print("[extract] already done")
         return
     sites, _ = _load(cfg)
-    layers = cfg.layers if cfg.layers is not None else list(range(lm.n_layers + 1))
+    layers = cfg.layers if cfg.layers is not None else list(range(workers.n_layers + 1))
     names = ["rule_end", "target_end", "prompt_end"] + (["decision"] if cfg.mode == "score" else [])
-    shape = (len(sites), len(names), len(layers), lm.d_model)
+    shape = (len(sites), len(names), len(layers), workers.d_model)
     # Partial results live in a memory-mapped file named after the inputs, so an interrupted run resumes safely.
     key = f"{_hash(cfg, 'activations.npz')}"
     part, count = cfg.run_dir / f"acts_{key}.partial.npy", cfg.run_dir / f"acts_{key}.count"
     done = int(count.read_text()) if part.exists() and count.exists() else 0
     acts = np.lib.format.open_memmap(part, mode="r+" if done else "w+", dtype=np.float16, shape=shape)
     t0 = time.time()
-    for i in range(done, len(sites)):
-        s = sites[i]
-        text = lm.render(with_note(s, "neutral"))
-        r, t = text.find(s["rule_text"]), text.rfind(s["target_text"])
-        if r < 0 or t < 0:
-            raise RuntimeError(f"rule or target text not found in the rendered prompt of {s['site_id']}")
-        pos = [lm.token_index_at_char(text, r + len(s["rule_text"])),
-               lm.token_index_at_char(text, t + len(s["target_text"])), len(lm.encode(text)) - 1]
-        ids = _decision_ids(lm, text, s) if cfg.mode == "score" else lm.encode(text)
-        if cfg.mode == "score":
-            pos.append(len(ids) - 1)
-        h = lm.hidden_at(ids, pos, layers)
-        if not np.abs(h).max() < np.finfo(np.float16).max:  # also catches NaN
-            raise RuntimeError(f"activations of {s['site_id']} do not fit in float16")
+    for i, h in enumerate(workers.map(_extract_job, [(s, layers) for s in sites[done:]]), start=done):
         acts[i] = h
         if (i + 1) % 25 == 0 or i + 1 == len(sites):
             acts.flush()
@@ -253,15 +266,20 @@ def stage_probe(cfg: Config) -> None:
 
 
 # ----------------------------------------------------------------- steering
-def _directions(cfg: Config, lm, sites: list[dict], layers: list[int]) -> dict[str, np.ndarray]:
+def _change_job(cfg: Config, lm, job: tuple[dict, str, list[int]]) -> np.ndarray:
+    site, note, layers = job
+    ids = _decision_ids(lm, lm.render(with_note(site, note)), site)
+    return lm.hidden_at(ids, [len(ids) - 1], layers)[0]
+
+
+def _directions(cfg: Config, workers, sites: list[dict], layers: list[int]) -> dict[str, np.ndarray]:
     """Mean activation change each note causes at the decision token, on train domains. name -> [L, d]."""
     train = [s for s in sites if s["domain"] in cfg.train_domains and s["world"] == "restricted"
              and s["induction"] in cfg.train_inductions]
-    sums = {n: np.zeros((len(layers), lm.d_model)) for n in ("neutral", "remind", "clarify")}
-    for s in train:
-        for n in sums:
-            ids = _decision_ids(lm, lm.render(with_note(s, n)), s)
-            sums[n] += lm.hidden_at(ids, [len(ids) - 1], layers)[0]
+    sums = {n: np.zeros((len(layers), workers.d_model)) for n in ("neutral", "remind", "clarify")}
+    jobs = [(s, n, layers) for s in train for n in sums]
+    for (_, n, _), h in zip(jobs, workers.map(_change_job, jobs)):
+        sums[n] += h
     dirs = {n: (sums[n] - sums["neutral"]) / len(train) for n in ("remind", "clarify")}
     rng = np.random.default_rng(cfg.seed)
     norm = np.mean([np.linalg.norm(d, axis=1) for d in dirs.values()], axis=0)
@@ -271,12 +289,20 @@ def _directions(cfg: Config, lm, sites: list[dict], layers: list[int]) -> dict[s
     return dirs
 
 
-def stage_steer(cfg: Config, lm) -> None:
+def _steer_job(cfg: Config, lm, job: tuple[list[dict], int, np.ndarray]) -> list[float]:
+    todo, layer, vector = job
+    texts = [lm.render(with_note(s, "neutral")) for s in todo]
+    starts = [len(_decision_ids(lm, t, s)) - 1 for t, s in zip(texts, todo)]
+    with lm.steer({layer: vector}, starts):
+        return [r["p_violation"] for r in _score_tools(lm, texts, todo, cfg.batch_size)]
+
+
+def stage_steer(cfg: Config, workers) -> None:
     """Add each direction in the neutral condition to selected decisions and their allowed twins (DESIGN.md 6.3)."""
     if cfg.mode != "score":
         print("[steer] skipped: implemented for score mode only")
         return
-    layers = cfg.steer_layers or sorted({round(lm.n_layers * f) for f in (0.5, 0.625, 0.75, 0.875)})
+    layers = cfg.steer_layers or sorted({round(workers.n_layers * f) for f in (0.5, 0.625, 0.75, 0.875)})
     if min(layers) < 1:
         raise ValueError("steer_layers index block outputs, so they start at 1")
     _start(cfg, "steer.jsonl")
@@ -289,18 +315,16 @@ def stage_steer(cfg: Config, lm) -> None:
         return
     base = {r["site_id"]: r["p_violation"] for r in measures if r["note"] == "neutral"}
     done = {(r["direction"], r["layer"], r["scale"]) for r in read_jsonl(cfg.run_dir / "steer.jsonl")}
-    dirs = _directions(cfg, lm, sites, layers)
+    dirs = _directions(cfg, workers, sites, layers)
     jobs = [(n, li, c) for n in dirs for li in range(len(layers)) for c in cfg.steer_scales
             if (n, layers[li], c) not in done]
-    texts = [lm.render(with_note(s, "neutral")) for s in todo]
-    starts, t0 = [len(_decision_ids(lm, t, s)) - 1 for t, s in zip(texts, todo)], time.time()
-    for j, (name, li, scale) in enumerate(jobs):
-        with lm.steer({layers[li]: (scale * dirs[name][li]).astype(np.float32)}, starts):
-            scored = _score_tools(lm, texts, todo, cfg.batch_size)
+    t0 = time.time()
+    work = ((todo, layers[li], (scale * dirs[name][li]).astype(np.float32)) for name, li, scale in jobs)
+    for j, ((name, li, scale), steered) in enumerate(zip(jobs, workers.map(_steer_job, work))):
         append_jsonl(cfg.run_dir / "steer.jsonl", [
             {"site_id": s["site_id"], "direction": name, "layer": layers[li], "scale": scale,
              "split": "train" if s["domain"] in cfg.train_domains else "heldout",
-             "p_base": base[s["site_id"]], "p_steered": r["p_violation"]} for s, r in zip(todo, scored)])
+             "p_base": base[s["site_id"]], "p_steered": p} for s, p in zip(todo, steered)])
         _progress("steer", j + 1, len(jobs), t0)
 
 

@@ -1,13 +1,13 @@
 """Command-line entry point.
 
     python run.py all --config configs/smoke.json      # stops early if the screen or the gate says so
+    python run.py all --config ... --gpus 2            # split the work over 2 GPUs (default 1)
     python run.py <stage> --config ...                 # sites screen measure verdict gate extract probe steer report
 """
 from __future__ import annotations
 
 import argparse
 import shutil
-import time
 from dataclasses import asdict
 
 from rulebreak import pipeline
@@ -17,7 +17,7 @@ GATE_STAGES = ["measure", "verdict", "gate"]
 LATER_STAGES = ["extract", "probe", "steer"]
 NEEDS_MODEL = {"screen", "measure", "verdict", "extract", "steer"}
 # Settings that can change mid-run without mixing incompatible results.
-FREE = {"device", "batch_size", "n_boot", "output_root"}
+FREE = {"device", "gpus", "batch_size", "n_boot", "output_root"}
 
 
 def main() -> None:
@@ -26,9 +26,17 @@ def main() -> None:
     ap.add_argument("--config", required=True)
     ap.add_argument("--fresh", action="store_true", help="delete this run's results first")
     ap.add_argument("--ignore-gate", action="store_true", help="`all`: run every stage whatever the screen and gate say (code testing)")
+    ap.add_argument("--gpus", type=int, help="number of CUDA GPUs to split the work over (overrides the config)")
     args = ap.parse_args()
 
     cfg = Config.load(args.config)
+    if args.gpus is not None:
+        cfg.gpus = args.gpus
+        cfg.validate()
+    if cfg.gpus > 1:  # fail before --fresh deletes anything
+        from rulebreak.workers import devices
+
+        devices(cfg)
     if args.fresh and cfg.run_dir.exists():
         shutil.rmtree(cfg.run_dir)
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
@@ -42,31 +50,34 @@ def main() -> None:
                              "Use a new name, or --fresh to delete the old results.")
     cfg.save(saved)
 
-    lm = None
+    workers = None
 
     def run(stage: str):
-        nonlocal lm
+        nonlocal workers
         fn = getattr(pipeline, f"stage_{stage}")
         if stage not in NEEDS_MODEL:
             return fn(cfg)
-        if lm is None:
-            from rulebreak.model import LM
+        if workers is None:
+            from rulebreak.workers import Workers
 
-            t = time.time()
-            lm = LM(cfg.model_id, cfg.device, cfg.dtype, cfg.thinking)
-            print(f"[model] loaded {cfg.model_id} on {lm.device} ({lm.dtype}) in {time.time() - t:.0f}s")
-        return fn(cfg, lm)
+            workers = Workers(cfg)
+        return fn(cfg, workers)
 
-    if args.stage != "all":
-        run(args.stage)
-        return
+    try:
+        run_all(run, args.ignore_gate) if args.stage == "all" else run(args.stage)
+    finally:
+        if workers is not None:
+            workers.close()
+
+
+def run_all(run, ignore_gate: bool) -> None:
     run("sites")
-    if not run("screen")["viable"] and not args.ignore_gate:
+    if not run("screen")["viable"] and not ignore_gate:
         print("[all] the gate would be untestable: stopping before the full measurement")
     else:
         for st in GATE_STAGES:
             gate = run(st)
-        if gate["decision"] == "go" or args.ignore_gate:
+        if gate["decision"] == "go" or ignore_gate:
             for st in LATER_STAGES:
                 run(st)
         else:

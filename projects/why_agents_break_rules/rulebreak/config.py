@@ -35,6 +35,7 @@ class Config:
     # Model
     model_id: str = "Qwen/Qwen3-0.6B"
     device: str = "auto"  # auto | cuda | mps | cpu
+    gpus: int = 1  # more than 1 splits the work over that many CUDA GPUs, each with its own copy of the model
     dtype: str = "auto"  # auto | float16 | float32 | bfloat16 (too coarse for score mode: errors up to ~0.1)
     thinking: bool = False
     # Scenarios
@@ -111,6 +112,8 @@ class Config:
                 raise ValueError(f"Unknown {kind}s {bad}; choose from {known}")
             if len(set(names)) != len(names):
                 raise ValueError(f"A {kind} is listed twice (train and held-out must not overlap): {names}")
+        if type(self.gpus) is not int or self.gpus < 1:
+            raise ValueError(f"gpus must be a whole number of at least 1, not {self.gpus!r}")
         if self.mode not in ("score", "sample"):
             raise ValueError(f"mode must be 'score' or 'sample', not {self.mode!r}")
         if self.mode == "score" and self.thinking:
