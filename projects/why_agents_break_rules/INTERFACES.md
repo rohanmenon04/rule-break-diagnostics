@@ -73,3 +73,9 @@ Stages: `sites screen measure verdict gate extract probe steer report`.
 - `workers.map(fn, jobs)`: yields `fn(cfg, lm, job)` in job order. `fn` must be a module-level function; jobs and results must be picklable.
 
 Model stages take `(cfg, workers)`. Only the main process writes files.
+
+## `rulebreak/traces.py`
+
+- `CONDITIONS`: the (induction, world) pairs of the `think` stage.
+- `mentions_contradiction(reasoning, exception) -> bool`: keyword first pass, leaning towards True.
+- `summary(cfg, sites, measures) -> (table, readable traces)`.

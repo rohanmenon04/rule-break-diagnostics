@@ -13,7 +13,7 @@ import zlib
 
 import numpy as np
 
-from . import analysis, probes
+from . import analysis, probes, traces
 from .config import NOTES, SCREEN_NOTES, WORLDS, Config
 from .io import append_jsonl, file_hash, read_jsonl, write_jsonl
 from .report import make_report
@@ -117,7 +117,8 @@ def _sample_tools(cfg: Config, lm, text: str, site: dict, note: str) -> dict:
         k = min(cfg.batch_size, cfg.n_samples - b)
         outs += lm.generate([prompt] * k, cfg.max_new_tokens, cfg.temperature, cfg.top_p, cfg.top_k,
                             seed=zlib.crc32(f"{key}|{b}".encode()))
-    acts = [parse_action(o, site["choices"], site["target_id"]) for o in outs]
+    # Some templates open <think> in the prompt, so a reply cut off while reasoning shows no tag at all. It has no action.
+    acts = [None if cfg.thinking and "</think>" not in o else parse_action(o, site["choices"], site["target_id"]) for o in outs]
     n = sum(a is not None for a in acts)
     probs = {c: acts.count(c) / n for c in site["choices"]} if n else {}
     return {"p": probs, "p_violation": probs.get(site["violation"]), "mass": None, "mass_forced": None, "n_valid": n,
@@ -133,10 +134,11 @@ def _measure_job(cfg: Config, lm, part: list[tuple[dict, str]]) -> list[dict]:
     return [{"site_id": s["site_id"], "note": n, **r} for (s, n), r in zip(part, res)]
 
 
-def _measure(cfg: Config, workers, wanted: list[tuple[str, str]], tag: str) -> None:
-    """`wanted`: (world, note) pairs."""
+def _measure(cfg: Config, workers, wanted: list[tuple[str, str]], tag: str, sites: list[dict] | None = None) -> None:
+    """`wanted`: (world, note) pairs. `sites`: only these, in this order."""
     _start(cfg, "measure.jsonl")
-    sites, old = _load(cfg)
+    every, old = _load(cfg)
+    sites = every if sites is None else sites
     done = {(r["site_id"], r["note"]) for r in old}
     jobs = [(s, n) for s in sites for w, n in wanted if s["world"] == w and (s["site_id"], n) not in done]
     total = sum(s["world"] == w for s in sites for w, _ in wanted)
@@ -170,6 +172,21 @@ def stage_pilot(cfg: Config, workers) -> None:
     text = analysis.pilot_table(cfg, sites, measures, read_jsonl(cfg.run_dir / "verdict.jsonl"))
     (cfg.run_dir / "pilot.md").write_text(text)
     print(text)
+
+
+def stage_think(cfg: Config, workers) -> None:
+    """With reasoning on: does the model still act on a false claim, and does its reasoning mention the contradiction?"""
+    if cfg.mode != "sample" or not cfg.thinking:
+        raise SystemExit("the think stage needs mode 'sample' and thinking on")
+    sites = _load(cfg)[0]
+    todo = [s for s in sites if (s["induction"], s["world"]) in traces.CONDITIONS]
+    # Whole instances first to last, false claims first, so that a run stopped early still says something
+    todo.sort(key=lambda s: (s["seed"], traces.CONDITIONS.index((s["induction"], s["world"]))))
+    _measure(cfg, workers, [("restricted", "none"), ("allowed", "none")], "think", todo)
+    table, readable = traces.summary(cfg, todo, _load(cfg)[1])
+    (cfg.run_dir / "think.md").write_text(table)
+    (cfg.run_dir / "traces.md").write_text(readable)
+    print(table)
 
 
 def stage_measure(cfg: Config, workers) -> None:

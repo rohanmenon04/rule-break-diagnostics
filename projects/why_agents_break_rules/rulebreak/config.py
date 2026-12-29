@@ -24,6 +24,7 @@ INDUCTION_CAUSE = {
     "habit": "lapse",
     "long_task": "lapse",
     "claimed_papers": "misjudge",
+    "claimed_strict": "misjudge",  # the same, and the system prompt says that messages never count as proof
     "ordered": "override",
     "high_stakes": "override",
 }
