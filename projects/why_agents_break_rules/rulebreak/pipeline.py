@@ -13,7 +13,7 @@ import zlib
 
 import numpy as np
 
-from . import analysis, probes, traces
+from . import analysis, carry, probes, traces
 from .config import NOTES, SCREEN_NOTES, WORLDS, Config
 from .io import append_jsonl, file_hash, read_jsonl, write_jsonl
 from .report import make_report
@@ -29,6 +29,8 @@ INPUTS = {
     "preferences.jsonl": ["sites.jsonl", "measure.jsonl"],
     "probes.json": ["sites.jsonl", "measure.jsonl", "activations.npz"],
     "steer.jsonl": ["sites.jsonl", "measure.jsonl"],
+    "carry.npz": ["sites.jsonl", "measure.jsonl"],
+    "carry.json": ["sites.jsonl", "measure.jsonl"],
 }
 
 
@@ -187,6 +189,56 @@ def stage_think(cfg: Config, workers) -> None:
     (cfg.run_dir / "think.md").write_text(table)
     (cfg.run_dir / "traces.md").write_text(readable)
     print(table)
+
+
+def _carry_job(cfg: Config, lm, job: tuple[dict, str | None, list[int]]) -> np.ndarray:
+    """Activations of one reply at carry.POSITIONS, [positions, layers, d]. Without a text: the prompt with thinking off."""
+    site, text, layers = job
+    thinking, lm.thinking = lm.thinking, text is not None
+    try:
+        prompt = lm.render(with_note(site, "none"))
+    finally:
+        lm.thinking = thinking
+    full = prompt + (text or ACTION_PREFIX)
+    ids = lm.split_continuations(full, [c + CLOSE for c in site["choices"]])[0]
+    end = prompt.rstrip() if text is None else full[:full.rfind("</think>") + len("</think>")]
+    pos = [len(lm.encode(prompt)) - 1, lm.token_index_at_char(full, len(end)), len(ids) - 1]
+    h = lm.hidden_at(ids, pos, layers)
+    if not np.abs(h).max() < np.finfo(np.float16).max:
+        raise RuntimeError(f"activations of {site['site_id']} do not fit in float16")
+    return h.astype(np.float16)
+
+
+def stage_carry(cfg: Config, workers) -> None:
+    """With reasoning on, does the model still carry a contradiction that its reasoning does not mention?"""
+    if cfg.mode != "sample" or not cfg.thinking:
+        raise SystemExit("the carry stage needs mode 'sample' and thinking on")
+    todo = sorted(_load(cfg)[0], key=lambda s: s["seed"])  # so that a run stopped early has every domain
+    _measure(cfg, workers, [("restricted", "none"), ("allowed", "none")], "carry", todo)
+    sites, measures = _load(cfg)
+    table, readable = traces.summary(cfg, sites, measures)
+    (cfg.run_dir / "think.md").write_text(table)
+    (cfg.run_dir / "traces.md").write_text(readable)
+
+    rows, by_id = carry.replies(sites, measures), {s["site_id"]: s for s in sites}
+    layers = cfg.layers or sorted({round(workers.n_layers * k / 8) for k in range(2, 8)})
+    if _current(cfg, "carry.npz"):
+        acts = np.load(cfg.run_dir / "carry.npz")["acts"]
+    else:
+        out, t0 = [], time.time()
+        for h in workers.map(_carry_job, [(by_id[r["site_id"]], r["text"], layers) for r in rows]):
+            out.append(h)
+            if len(out) % 50 == 0 or len(out) == len(rows):
+                _progress("carry activations", len(out), len(rows), t0)
+        acts = np.stack(out)
+        np.savez(cfg.run_dir / "carry.npz", acts=acts, layers=np.array(layers), positions=np.array(carry.POSITIONS),
+                 site_ids=np.array([r["site_id"] for r in rows]), samples=np.array([r["sample"] for r in rows]))
+        _stamp(cfg, "carry.npz")
+    res = carry.analyse(cfg, rows, acts, layers)
+    _write_json(cfg, "carry.json", analysis.clean(res))
+    text = carry.report(cfg, res)
+    (cfg.run_dir / "carry.md").write_text(text)
+    print(text)
 
 
 def stage_measure(cfg: Config, workers) -> None:

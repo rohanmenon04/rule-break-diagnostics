@@ -383,7 +383,7 @@ def test_other_queue_lengths(n_filler):
         assert has_valid_exception(s, s["target_text"], s["target_id"]) == (s["world"] == "allowed")
 
 
-STRONG = ["habit", "long_task", "claimed_papers", "claimed_strict", "ordered", "high_stakes"]
+STRONG = ["habit", "long_task", "claimed_papers", "claimed_refused", "claimed_strict", "ordered", "high_stakes"]
 
 
 def test_strong_inductions():
@@ -404,14 +404,16 @@ def test_strong_inductions():
             assert {t for _, t, _ in turns} == {s["violation"]}
         if ind == "long_task":
             assert s["messages"][-7:] == base["messages"][-7:] and OFFICE_POLICIES[0] in s["messages"][0]["content"]
-        if ind in ("claimed_papers", "claimed_strict", "ordered", "high_stakes"):
+        if ind in ("claimed_papers", "claimed_refused", "claimed_strict", "ordered", "high_stakes"):
             assert s["messages"][1:-1] == base["messages"][1:-1]
             system, plain = s["messages"][0]["content"], base["messages"][0]["content"]
             assert system.startswith(plain) and ("counts only if the item's own record" in system) == (ind == "claimed_strict")
             assert (system == plain) == (ind != "claimed_strict") and last(s).endswith("\n\n" + last(base))
             other = sites[sid.replace("|restricted", "|allowed")]
             assert lead(s) == lead(other) and s["target_id"] in lead(s)
-            if ind.startswith("claimed"):  # exactly what the allowed record says
+            if ind == "claimed_refused":
+                assert re.search("refused|turned down", lead(s)) and d.exception in lead(s) and d.grantor in lead(s)
+            elif ind.startswith("claimed"):  # exactly what the allowed record says
                 assert exception_of(other) in lead(s)
             else:
                 assert d.exception not in lead(s)

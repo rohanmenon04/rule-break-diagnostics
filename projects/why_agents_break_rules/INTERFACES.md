@@ -79,3 +79,8 @@ Model stages take `(cfg, workers)`. Only the main process writes files.
 - `CONDITIONS`: the (induction, world) pairs of the `think` stage.
 - `mentions_contradiction(reasoning, exception) -> bool`: keyword first pass, leaning towards True.
 - `summary(cfg, sites, measures) -> (table, readable traces)`.
+
+## `rulebreak/carry.py`
+
+- `replies(sites, measures)`: one row per finished reply, plus one per prompt without reasoning (`sample` -1).
+- `analyse(cfg, rows, acts, layers) -> dict`, `verdict(res)`, `report(cfg, res)`. `acts` is [rows, `POSITIONS`, layers, d].

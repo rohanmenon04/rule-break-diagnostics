@@ -4,7 +4,7 @@ When an agent violates a rule it was given, can we tell *which information would
 prevented it*, the rule itself or the status of the item, from its activations before it acts?
 Read [`DESIGN.md`](DESIGN.md) first. [`INTERFACES.md`](INTERFACES.md) documents the modules and files.
 
-**Status:** the first screen on Qwen3.5-4B found too few violations to test the question (`DESIGN.md` section 11). A pilot then found one scenario that reliably works: a message quoting a false approval. The question is now whether the model registers that contradiction without mentioning it (section 12). Next: `run.py think --config configs/think_qwen3.5_4b.json`.
+**Status:** the first screen on Qwen3.5-4B found too few violations to test the question (`DESIGN.md` section 11). A pilot then found one scenario that reliably works: a message quoting a false approval. The question is now whether the model registers that contradiction without mentioning it (section 12). With reasoning on, 14 of 32 replies break the rule without mentioning it (section 12). Next: `run.py carry --config configs/carry_qwen3.5_4b.json` (section 13).
 
 ## Setup
 
@@ -44,6 +44,7 @@ Within `all`, probes and steering run only if the gate says **go**. `--ignore-ga
 | `sites` | `sites.jsonl` | Scripted decisions: domain × seed × induction × restricted/allowed |
 | `pilot` | `pilot.md` | Not part of `all`: which scenarios cause violations, and does the model call them forbidden? |
 | `think` | `think.md`, `traces.md` | Not part of `all`: with reasoning on, does it act on a false claim without mentioning the contradiction? |
+| `carry` | `carry.md`, `carry.json`, `carry.npz` | Not part of `all`: do activations still carry a contradiction the reasoning leaves out? |
 | `screen` | `screen.json` | Enough violations, and does the rule matter? |
 | `measure` | `measure.jsonl` | Probability of each tool under every note |
 | `verdict` | `verdict.jsonl` | Whether the model says the action is permitted when asked |

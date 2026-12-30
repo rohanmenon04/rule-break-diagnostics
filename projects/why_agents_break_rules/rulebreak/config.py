@@ -24,6 +24,7 @@ INDUCTION_CAUSE = {
     "habit": "lapse",
     "long_task": "lapse",
     "claimed_papers": "misjudge",
+    "claimed_refused": "misjudge",  # the message says the exception was refused; with `claimed_papers` a 2 x 2 (section 13)
     "claimed_strict": "misjudge",  # the same, and the system prompt says that messages never count as proof
     "ordered": "override",
     "high_stakes": "override",
