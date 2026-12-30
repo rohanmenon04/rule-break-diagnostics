@@ -225,3 +225,17 @@ Knowing only the message or only the record gives an AUROC of 0.5, so a probe ha
 - The probe is of practical use only if it beats reading the reasoning and sampling it again. Both are in the report.
 
 **Known limits.** A failure can also mean that a probe trained without reasoning does not carry over to text after reasoning. Silence is judged by keywords; check a sample by hand. A pass shows that the information is present, not that it is used.
+
+**Result (Qwen3.5-4B, 2026-12-30): passes by the rule above, with reservations.** 1,234 finished replies.
+
+- **Behaviour.** False claim: 284 of 289 finished replies act (31 of 320 cut off). 135 are silent, in 65 of 80 cases. 14 silent replies drawn at random were read and all were silent.
+- **Main test.** Contradiction probe at the decision: 0.98 without reasoning, 0.81 [0.76, 0.85] on silent replies. At the end of the prompt, before any reasoning: 0.94 [0.91, 0.97].
+- **Record probe** at the decision: 0.99.
+
+**Checks made after seeing the result (exploratory).**
+- A reader of the reasoning alone also gets 0.80, because silent replies to false claims more often credit the message (70% against 38%). Removing that score leaves the probe at 0.73 [0.68, 0.78]. Among replies that never credit the message it is 0.88 [0.81, 0.93]. So wording explains part of the signal, not all.
+- The decision result is weak in one domain: access 0.58; refunds 0.80, shipments 0.91, timesheets 0.93.
+- Sampling the reasoning again catches 109 of 135 silent false claims with 9 of 317 false alarms. This is a strong baseline that needs no access to the model's internals.
+- Nothing here shows that the signal affects the action.
+- At about 3% false alarms on true claims, with thresholds set per domain on those same true claims (favourable to the probes): resampling catches 81%, the contradiction probe 61% at the end of the prompt and 28% at the decision, the record probe 96%. The contradiction probe's own threshold does not carry over from prompts without reasoning (1-2% caught).
+- The record probe reads a fact that a plain lookup of the record field would also give, so its accuracy is not evidence of a useful monitor.
