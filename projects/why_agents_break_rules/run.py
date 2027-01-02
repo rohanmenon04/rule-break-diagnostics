@@ -20,7 +20,7 @@ GATE_STAGES = ["measure", "verdict", "gate"]
 LATER_STAGES = ["extract", "probe", "steer"]
 NEEDS_MODEL = {"pilot", "think", "carry", "screen", "measure", "verdict", "extract", "steer"}
 # Settings that can change mid-run without mixing incompatible results.
-FREE = {"device", "gpus", "batch_size", "n_boot", "output_root"}
+FREE = {"device", "gpus", "split", "batch_size", "n_boot", "output_root"}
 
 
 def main() -> None:
@@ -29,7 +29,7 @@ def main() -> None:
     ap.add_argument("--config", required=True)
     ap.add_argument("--fresh", action="store_true", help="delete this run's results first")
     ap.add_argument("--ignore-gate", action="store_true", help="`all`: run every stage whatever the screen and gate say (code testing)")
-    ap.add_argument("--gpus", type=int, help="number of CUDA GPUs to split the work over (overrides the config)")
+    ap.add_argument("--gpus", type=int, help="number of CUDA GPUs to use (overrides the config)")
     args = ap.parse_args()
 
     cfg = Config.load(args.config)

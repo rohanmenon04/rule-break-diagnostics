@@ -64,7 +64,8 @@ def test_a_model_that_cannot_load_stops_the_run():
 def test_device_choice(monkeypatch):
     monkeypatch.setattr(workers.torch.cuda, "device_count", lambda: 2)
     assert workers.devices(Config(gpus=2)) == ["cuda:0", "cuda:1"]
-    assert workers.devices(Config(device="cpu")) == ["cpu"]
+    assert workers.devices(Config(gpus=2, split=True)) == [["cuda:0", "cuda:1"]]
+    assert workers.devices(Config(device="cpu", split=True)) == workers.devices(Config(device="cpu")) == ["cpu"]
     for cfg in (Config(gpus=3), Config(gpus=2, device="cpu")):
         with pytest.raises(SystemExit):
             workers.devices(cfg)

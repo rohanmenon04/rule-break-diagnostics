@@ -1,4 +1,5 @@
 """Runs model jobs on one device, or on several at once with one process and one copy of the model per device.
+With `split`, one copy is spread over all devices instead and jobs run one at a time.
 
 The pipeline only calls `map`, which returns results in job order whatever the number of devices. The main process does
 all the file writing, so output files, resuming and stamps work the same either way.
@@ -20,20 +21,22 @@ from .model import LM, pick_device
 _worker: tuple[Config, LM] | None = None  # set once in each worker process
 
 
-def devices(cfg: Config) -> list[str]:
+def devices(cfg: Config) -> list[str | list[str]]:
+    """One entry per model copy; a copy spread over several GPUs has a list."""
     if cfg.gpus == 1:
         return [pick_device(cfg.device)]
     if cfg.device not in ("auto", "cuda"):
         raise SystemExit(f"gpus={cfg.gpus} needs device 'auto' or 'cuda', not {cfg.device!r}")
     if torch.cuda.device_count() < cfg.gpus:
         raise SystemExit(f"gpus={cfg.gpus}, but {torch.cuda.device_count()} CUDA GPU(s) are visible")
-    return [f"cuda:{i}" for i in range(cfg.gpus)]
+    names = [f"cuda:{i}" for i in range(cfg.gpus)]
+    return [names] if cfg.split else names
 
 
-def _load(cfg: Config, device: str) -> LM:
+def _load(cfg: Config, device: str | list[str]) -> LM:
     t = time.time()
     lm = LM(cfg.model_id, device, cfg.dtype, cfg.thinking)
-    print(f"[model] loaded {cfg.model_id} on {lm.device} ({lm.dtype}) in {time.time() - t:.0f}s", flush=True)
+    print(f"[model] loaded {cfg.model_id} on {device if isinstance(device, list) else lm.device} ({lm.dtype}) in {time.time() - t:.0f}s", flush=True)
     return lm
 
 
@@ -55,7 +58,7 @@ def _info(cfg: Config, lm: LM, _) -> tuple[int, int]:
 class Workers:
     """`fn(cfg, lm, job)` must be a module-level function, and jobs and results must be picklable."""
 
-    def __init__(self, cfg: Config, names: list[str] | None = None):
+    def __init__(self, cfg: Config, names: list[str | list[str]] | None = None):
         names = names or devices(cfg)
         self.cfg, self.n, self.lm, self.pool = cfg, len(names), None, None
         if self.n == 1:

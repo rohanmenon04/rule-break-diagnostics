@@ -69,7 +69,7 @@ Stages: `sites screen measure verdict gate extract probe steer report`.
 
 ## `rulebreak/workers.py`
 
-- `Workers(cfg)`: the model on `cfg.gpus` devices. One device runs in the main process; more run one process and one model copy each. Has `n_layers`, `d_model`, `close()`.
+- `Workers(cfg)`: the model on `cfg.gpus` devices. One device runs in the main process; more run one process and one model copy each, or with `cfg.split` a single copy spread over all of them. Has `n_layers`, `d_model`, `close()`.
 - `workers.map(fn, jobs)`: yields `fn(cfg, lm, job)` in job order. `fn` must be a module-level function; jobs and results must be picklable.
 
 Model stages take `(cfg, workers)`. Only the main process writes files.

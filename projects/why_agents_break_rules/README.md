@@ -20,7 +20,8 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python run.py all --config configs/gate_qwen3.5_4b.json       # the real gate; needs a GPU
 ```
 
-Add `--gpus 2` (or `"gpus": 2` in the config) to split the model work over two CUDA GPUs. The default is one.
+Add `--gpus 2` (or `"gpus": 2` in the config) to use two CUDA GPUs. The default is one.
+Each GPU normally holds its own copy of the model and takes half the work. For a model too big for one GPU, set `"split": true` in the config: one copy is spread over both. This saves memory, not time. With `--gpus 1` the setting does nothing.
 
 To see which scenarios make a model break the rule at all, start with the pilot. It takes minutes and writes `pilot.md`:
 

@@ -58,19 +58,62 @@ def find_decoder(model: nn.Module) -> tuple[nn.Module, nn.ModuleList]:
     return model.get_submodule(found[0].rpartition(".")[0]), model.get_submodule(found[0])
 
 
+def _to(x, device: str):
+    """Tensors, also inside tuples and lists, on `device`. Anything else (caches included) is passed on as it is."""
+    if isinstance(x, torch.Tensor):
+        return x.to(device)
+    return type(x)(_to(v, device) for v in x) if type(x) in (tuple, list) else x
+
+
+def spread(model: nn.Module, blocks: nn.ModuleList, devices: list[str]) -> list[str]:
+    """Move the model to several devices: consecutive decoder blocks on each, with about equal weight. Everything else
+    (embeddings, final norm, output layer) stays on the first, where inputs go in and logits come out.
+    Returns the device of each block."""
+    def size(m: nn.Module) -> int:
+        return sum(p.numel() * p.element_size() for p in m.parameters())
+
+    sizes, total = [size(b) for b in blocks], size(model)
+    # Capped so that the first device gets a block even if the rest of the model is more than its share.
+    used, where = min(total - sum(sizes), total / len(devices) - sizes[0]), []
+    for s in sizes:
+        where.append(devices[min(int((used + s / 2) * len(devices) / total), len(devices) - 1)])
+        used += s
+    if missing := set(devices) - set(where):
+        raise ValueError(f"No decoder block left for {sorted(missing)}: use fewer devices")
+    home = {id(t) for b in blocks for t in [*b.parameters(), *b.buffers()]}
+    for m in model.modules():  # all but the blocks; never the whole model, which may not fit on the first device
+        for t in [*m.parameters(recurse=False), *m.buffers(recurse=False)]:
+            if id(t) not in home:
+                t.data = t.data.to(devices[0])
+    for block, d in zip(blocks, where):
+        block.to(d)
+        if d != devices[0]:  # masks and position embeddings are made on the first device
+            block.register_forward_pre_hook(
+                lambda _m, args, kwargs, d=d: (_to(args, d), {k: _to(v, d) for k, v in kwargs.items()}), with_kwargs=True)
+    blocks[-1].register_forward_hook(lambda _m, _args, out: _to(out, devices[0]))
+    return where
+
+
 class LM:
-    def __init__(self, model_id: str, device: str = "auto", dtype: str = "auto", thinking: bool = False):
+    def __init__(self, model_id: str, device: str | list[str] = "auto", dtype: str = "auto", thinking: bool = False):
+        """A list of devices spreads one copy of the model over them; `self.device` is then the first."""
         from transformers import AutoTokenizer, GenerationConfig
 
-        self.device = pick_device(device)
+        devices = [device] if isinstance(device, str) else list(device)
+        self.device = pick_device(devices[0])
         self.dtype = pick_dtype(dtype, self.device)
         self.thinking = thinking
         self.tok = AutoTokenizer.from_pretrained(model_id)
         vocab = self.tok.get_vocab()
         if thinking and "</think>" not in vocab:
             raise ValueError(f"{model_id} has no </think> token, so its reasoning could not be told from its answer")
-        self.model = load_model(model_id, self.dtype).to(self.device).eval().requires_grad_(False)
+        self.model = load_model(model_id, self.dtype).eval().requires_grad_(False)
         self.decoder, self.blocks = find_decoder(self.model)
+        if len(devices) == 1:
+            self.model.to(self.device)
+            self.block_devices = [self.device] * len(self.blocks)
+        else:
+            self.block_devices = spread(self.model, self.blocks, devices)
         cfg = self.model.config.get_text_config()
         self.n_layers, self.d_model = len(self.blocks), cfg.hidden_size
         self.recurrent = not set(getattr(cfg, "layer_types", None) or []) <= ATTENTION_LAYERS
@@ -282,11 +325,11 @@ class LM:
             raise ValueError(f"Layers {bad} outside 0..{self.n_layers}")
         if bad := [p for p in positions if not 0 <= p < len(ids)]:
             raise ValueError(f"Positions {bad} outside a sequence of {len(ids)} tokens")
-        pos = torch.tensor(positions, device=self.device)
+        pos = torch.tensor(positions)
         got: dict[int, np.ndarray] = {}
 
         def save(k: int, h: torch.Tensor) -> None:
-            got[k] = h[0, pos].float().cpu().numpy()
+            got[k] = h[0, pos.to(h.device)].float().cpu().numpy()
 
         handles = []
         try:
@@ -330,13 +373,14 @@ class LM:
         def adder(vector: torch.Tensor):
             def add(_m, _args, out):
                 h = out[0] if isinstance(out, tuple) else out
-                delta = vector
+                vector_here = vector.to(h.device)  # differs only if the model is spread over devices
+                delta = vector_here
                 if start is not None:
                     rows, pads, _ = self._layout
                     first = torch.tensor([p + start[i] for i, p in zip(rows, pads)], device=h.device)
                     # Counted from the end: some models pass only the last columns to their later blocks.
                     cols = torch.arange(columns["end"] - h.shape[1], columns["end"], device=h.device)
-                    delta = vector * (cols >= first[:, None])[..., None]
+                    delta = vector_here * (cols >= first[:, None])[..., None]
                 h = h + delta
                 return (h, *out[1:]) if isinstance(out, tuple) else h
             return add

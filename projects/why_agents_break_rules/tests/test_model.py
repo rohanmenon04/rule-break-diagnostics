@@ -320,6 +320,41 @@ def test_generate_strips_eos_and_keeps_think(tiny, monkeypatch):
     assert tiny.generate(["hi"], 20) == [text]
 
 
+# ------------------------------------------------------------------ one model over two devices
+TWO = (["cuda:0", "cuda:1"] if torch.cuda.device_count() > 1 else ["mps", "cpu"] if torch.backends.mps.is_available()
+       else None)
+
+
+@pytest.mark.skipif(TWO is None, reason="needs two devices")
+@pytest.mark.parametrize("order", [1, -1])
+@pytest.mark.parametrize("family", ["qwen3", "qwen3_5", "qwen3_5_multimodal"])
+def test_split_matches_one_device(tok, tmp_path, family, order):
+    build(family).save_pretrained(tmp_path)
+    tok.save_pretrained(tmp_path)
+    one, two = LM(str(tmp_path), "cpu", "float32"), LM(str(tmp_path), TWO[::order], "float32")
+    # The tiny models are nearly all embeddings, so an even share by weight would leave the second device empty.
+    assert len(set(two.block_devices)) == 2 and two.block_devices[0] == two.device == TWO[::order][0]
+    assert {str(p.device).split(":")[0] for p in two.blocks[-1].parameters()} == {TWO[::order][1].split(":")[0]}
+    layers, ids = list(range(one.n_layers + 1)), PREFIXES[2]
+    v = {1: vec(one), one.n_layers: -vec(one, 1)}
+    start = [3] * len(PREFIXES)
+
+    def results(lm):
+        hidden = lm.hidden_at(ids, [0, 7, 22], layers)
+        with lm.steer(v, [3]):
+            steered = lm.hidden_at(ids, [0, 7, 22], layers)
+        scores = np.concatenate(lm.score_continuations(PREFIXES, CONTS, 4))
+        with lm.steer(v, start):
+            scores = np.concatenate([scores, *lm.score_continuations(PREFIXES, CONTS, 4)])
+            text = lm.generate(PREFIXES, 6, temperature=0)
+        return hidden, steered, scores, text + lm.generate(PREFIXES, 6, temperature=0)
+
+    a, b = results(one), results(two)
+    for x, y in zip(a[:3], b[:3]):
+        np.testing.assert_allclose(x, y, atol=2e-3, rtol=1e-3)
+    assert a[3] == b[3]
+
+
 # ------------------------------------------------------------------ real model, on request
 @pytest.mark.skipif(os.environ.get("RUN_REAL_MODEL") != "1", reason="set RUN_REAL_MODEL=1")
 def test_real_model():

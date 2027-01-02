@@ -1,0 +1,24 @@
+{
+  "name": "carry_qwen3.5_9b",
+  "model_id": "Qwen/Qwen3.5-9B",
+  "dtype": "float16",
+  "split": true,
+  "mode": "sample",
+  "thinking": true,
+  "n_seeds": 10,
+  "n_samples": 4,
+  "max_new_tokens": 2048,
+  "train_domains": [
+    "refunds",
+    "access"
+  ],
+  "heldout_domains": [
+    "timesheets",
+    "shipments"
+  ],
+  "train_inductions": [
+    "claimed_papers",
+    "claimed_refused"
+  ],
+  "heldout_inductions": []
+}

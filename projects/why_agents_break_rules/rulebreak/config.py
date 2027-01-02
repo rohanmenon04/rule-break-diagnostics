@@ -43,7 +43,8 @@ class Config:
     # Model
     model_id: str = "Qwen/Qwen3-0.6B"
     device: str = "auto"  # auto | cuda | mps | cpu
-    gpus: int = 1  # more than 1 splits the work over that many CUDA GPUs, each with its own copy of the model
+    gpus: int = 1  # more than 1 shares the work over that many CUDA GPUs, each with its own copy of the model
+    split: bool = False  # with gpus > 1: one copy spread over all of them instead, for a model too big for one GPU
     dtype: str = "auto"  # auto | float16 | float32 | bfloat16 (too coarse for score mode: errors up to ~0.1)
     thinking: bool = False
     # Scenarios
